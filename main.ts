@@ -1,57 +1,68 @@
-// worst-excuse-k-20261203 — make.fun one-liner entry
-// Competition: The Worst Excuse for Replying k to a Three-Paragraph Message
-// Task: produce the single funniest one-line excuse (<= 280 chars) for
-// answering a three-paragraph heartfelt message with just "k".
-// Zero dependencies: Node.js standard library only.
+// worst-excuse-k — one-line excuse for replying "k" to a three-paragraph message.
+// make.fun entry. Node standard library only, no dependencies.
 
-import { mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync, chmodSync, existsSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Where the finished entry goes. The grading sandbox mounts the repo
+// read-only, so writing next to this file would fail there. When the
+// harness names an output directory through MAKEFUN_OUTPUT_DIR we write
+// there; running the file by hand (no variable set) falls back to a
+// local "out" folder beside the script.
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = resolve(HERE, "out");
-const OUT_FILE = resolve(OUT_DIR, "entry.txt");
+const ENV_OUT = (process.env.MAKEFUN_OUTPUT_DIR ?? "").trim();
+const OUT_DIR = ENV_OUT ? resolve(ENV_OUT) : resolve(HERE, "out");
+const OUT_FILE = join(OUT_DIR, "entry.txt");
+
 const MAX_CHARS = 280;
 
-// Step 1 — Pick the punchline.
-// Why this line: an AI judge compares excuses pairwise and rewards the
-// specific and vivid over the generic. "I was busy" loses; a tiny story
-// with a physical gag (a cramped thumb, a soul leaving the body) wins.
-// The joke escalates — sonnet, cramp, out-of-body experience — then
-// collapses into the smallest possible word, which is exactly what "k"
-// feels like after three heartfelt paragraphs.
+// The line itself. A judge scores excuses against each other, and the
+// vivid, specific ones beat the generic ones, so this escalates through
+// a cramped thumb and a soul briefly leaving the body, then collapses
+// into the smallest possible word — which is exactly what "k" feels like
+// after three heartfelt paragraphs.
 const EXCUSE =
   "I composed a three-paragraph reply in my head, then my thumb cramped, " +
   "my soul briefly left my body, and the only word that made it back was k.";
 
-// Step 2 — Validate the line before anything is written.
-// Why: the competition caps entries at 280 characters and demands exactly
-// one line. A line that is too long, empty, or secretly two lines would
-// be rejected outright, so every rule is checked here, up front, and the
-// program refuses to continue if any check fails.
-function validateLine(line) {
-  const problems = [];
+// Check the line against the competition rules before writing anything:
+// it must be non-empty, a single line, and no longer than 280 chars.
+function checkLine(line) {
+  const faults = [];
   if (typeof line !== "string" || line.trim().length === 0) {
-    problems.push("the excuse is empty");
+    faults.push("excuse is empty");
   }
   if (line.includes("\n") || line.includes("\r")) {
-    problems.push("the excuse spans more than one line");
+    faults.push("excuse spans more than one line");
   }
   if (line.length > MAX_CHARS) {
-    problems.push(`the excuse is ${line.length} chars, over the ${MAX_CHARS} limit`);
+    faults.push(`excuse is ${line.length} chars, over the ${MAX_CHARS} limit`);
   }
-  if (problems.length > 0) {
-    throw new Error("invalid excuse: " + problems.join("; "));
+  if (faults.length > 0) {
+    throw new Error("invalid excuse: " + faults.join("; "));
   }
   return { chars: line.length, words: line.trim().split(/\s+/).length };
 }
 
-// Step 3 — Prepare the output directory, safely.
-// Why: the sandbox mounts the output directory, so it must never be
-// deleted itself — only its contents are cleared. Files are removed one
-// by one, then the directory is created if it does not exist yet.
-function prepareOutDir() {
+// Make the output directory ready. The directory itself is never removed
+// — in the sandbox it is a mount point — only whatever sits inside it is
+// cleared, one entry at a time. If the path exists but is a file rather
+// than a directory, fail loudly instead of crashing halfway through.
+function readyOutDir() {
   if (existsSync(OUT_DIR)) {
+    if (!statSync(OUT_DIR).isDirectory()) {
+      throw new Error("output path exists but is not a directory: " + OUT_DIR);
+    }
     for (const name of readdirSync(OUT_DIR)) {
       rmSync(join(OUT_DIR, name), { recursive: true, force: true });
     }
@@ -60,37 +71,28 @@ function prepareOutDir() {
   }
 }
 
-// Step 4 — Write the entry to an absolute path and set permissions.
-// Why: absolute paths keep the output exactly where the harness expects
-// it no matter where the program is launched from, and chmod 0644 makes
-// the file readable by the grader without carrying stale read-only bits.
-function writeEntry(line) {
+// Write the line and make the file world-readable, so the grader (a
+// different user) can read it even if the copy carried read-only bits.
+function saveLine(line) {
   writeFileSync(OUT_FILE, line + "\n", "utf8");
   chmodSync(OUT_FILE, 0o644);
 }
 
-// Step 5 — Read the file back and prove it matches.
-// Why: writing is not the same as writing correctly. Reading the file
-// back and comparing it byte for byte against the validated line catches
-// truncation, encoding slips, and stray newlines before the entry ever
-// reaches a judge.
-function verifyEntry(line) {
+// Read the file back and compare it byte for byte, so a truncated or
+// mangled write is caught here instead of in front of a judge.
+function confirmLine(line) {
   const back = readFileSync(OUT_FILE, "utf8");
   if (back !== line + "\n") {
-    throw new Error("round-trip check failed: file content does not match the excuse");
+    throw new Error("round-trip check failed: saved file does not match the excuse");
   }
   return back.trim();
 }
 
-// Step 6 — Report the finished entry.
-// Why: the run should end with a human-readable receipt — the line
-// itself, its length, and where it lives — so anyone re-running the
-// program can confirm at a glance that the entry is intact.
 function main() {
-  const stats = validateLine(EXCUSE);
-  prepareOutDir();
-  writeEntry(EXCUSE);
-  const confirmed = verifyEntry(EXCUSE);
+  const stats = checkLine(EXCUSE);
+  readyOutDir();
+  saveLine(EXCUSE);
+  const confirmed = confirmLine(EXCUSE);
   console.log("entry written to " + OUT_FILE);
   console.log("characters: " + stats.chars + " / " + MAX_CHARS);
   console.log("words: " + stats.words);
